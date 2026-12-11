@@ -374,8 +374,15 @@ export function findTransfers(
   txns: LmTransaction[],
   categories: TransferCategories
 ): TransferIndex {
-  const leaving = txns.filter((t) => centsOf(t) > 0)
-  const arriving = txns.filter((t) => centsOf(t) < 0)
+  // A core sweep's other half is in its own account — that is what makes it a
+  // sweep — so it can never be one leg of a move between two. It is already
+  // dropped by its category alone. Left in, it courted an unrelated charge on
+  // the card: a $25 redemption on the brokerage, the same day as a $25
+  // newspaper subscription, made a unique equal-and-opposite pair, and the
+  // subscription vanished from the count and was read as a card payment.
+  const candidates = txns.filter((t) => !isInternalTransfer(t, categories))
+  const leaving = candidates.filter((t) => centsOf(t) > 0)
+  const arriving = candidates.filter((t) => centsOf(t) < 0)
 
   const candidatesFor = new Map<number, LmTransaction[]>()
   const suitorsOf = new Map<number, LmTransaction[]>()

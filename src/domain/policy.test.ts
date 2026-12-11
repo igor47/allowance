@@ -529,6 +529,21 @@ describe("transfers between accounts we own", () => {
     expect(out?.bucket).toBe("unclassified")
   })
 
+  test("a core sweep is not the far leg of a charge on the card", () => {
+    // The real case: a $25 redemption from the brokerage's core position and a
+    // $25 subscription on the card, the same day. The sweep reads as a
+    // transfer and nothing else courted either row, so they paired — and the
+    // subscription stopped counting.
+    const rows = [
+      aCharge({ on: "2026-08-10", amount: 25, payee: "A Newspaper" }),
+      aSweep({ on: "2026-08-10", amount: -25, account: SAVINGS }),
+    ]
+    expect(findTransfers(rows, TEST_CATEGORIES).size).toBe(0)
+    const [paper, sweep] = verdicts(rows)
+    expect(paper?.counts).toBe(true)
+    expect(sweep?.reason).toBe("internal account sweep")
+  })
+
   test("equal and opposite is not enough: it must also read as a transfer", () => {
     // The false match this rule was caught making. A restaurant charge and a
     // cheque three days later satisfy every arithmetic condition and are two

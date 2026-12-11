@@ -102,14 +102,21 @@ export function cycleTotal(
  * and when the previous balance clears, `NewBalance == Purchases`. What the
  * autopay then debits depends on the issuer, and there are two kinds.
  *
- * One pays the balance *as of the day it runs* — less any credit that landed
- * between the close and the debit:
+ * One pays the balance *as of the day it runs*, and so takes every credit
+ * that posted since the debit before it:
  *
- *     purchases(cycle) + credits posted between the close and the payment
+ *     purchases(cycle) + credits posted after the previous payment, up to this one
  *       == the payment that settled it
  *
- * Verified against two consecutive real statements, to the penny, including one
- * where a refund landed in the gap and reduced the debit by exactly its amount.
+ * This comment used to say "credits posted between the close and the payment",
+ * which is right only when no credit posts inside the cycle after the previous
+ * autopay. The counterexample was a $160 refund posted two days after the
+ * previous debit and three days before the close: it came off the statement,
+ * and so off the autopay, and the check reported it as a shortfall. Bounding at
+ * the previous payment rather than the close also says where a credit that
+ * posts after the close goes: into this debit, and not into the next one,
+ * although it sits inside the next cycle. Verified against three consecutive
+ * real statements, to the penny, including both of those.
  *
  * The other debits the statement balance as printed, whatever has happened
  * since. This comment used to say the first kind was the only kind. The
@@ -153,8 +160,11 @@ export interface Reconciliation {
   checkable: boolean
   /** What we say the statement billed: the cycle's purchases. */
   billed: number
-  /** Credits that landed after the close but before the payment ran. Negative. */
-  creditsAfterClose: number
+  /**
+   * Credits that landed after the previous payment and by the time this one
+   * ran — what an issuer that debits the balance on the day takes off. Negative.
+   */
+  creditsSincePayment: number
   /**
    * Which of the two kinds of issuer `expected` was worked out for: one that
    * debits the balance as it stands on the day, or one that debits the
@@ -207,7 +217,7 @@ export function reconcile(
   const unchecked: Reconciliation = {
     checkable: false,
     billed,
-    creditsAfterClose: 0,
+    creditsSincePayment: 0,
     basis: "at-debit",
     expected: billed,
     paid: null,
@@ -245,13 +255,17 @@ export function reconcile(
    * Cycles are monthly, so a payment more than a month before this statement's
    * due date settled the statement before it, whatever the grace period.
    */
+  // A payment is a credit to the card. A charge matched to a credit elsewhere
+  // is still a charge, and counting it here would shrink what was paid.
+  const isPayment = (t: LmTransaction) =>
+    Number.parseFloat(t.amount) < 0 && (isCardPayment(t, categories) || !!transfers?.has(t.id))
   const windowEnd = addDays(cycle.due, PAYMENT_SLACK_DAYS)
   const previousDue = addMonths(cycle.due, -1)
   const windowStart = cycle.end > previousDue ? cycle.end : previousDue
   const payments = onCard.filter((t) => {
     const posted = postedDate(t)
     if (posted <= windowStart || posted > windowEnd) return false
-    return isCardPayment(t, categories) || !!transfers?.has(t.id)
+    return isPayment(t)
   })
 
   // Not yet due, or not yet imported. Either way there is nothing to compare.
@@ -260,11 +274,28 @@ export function reconcile(
   const paidOn = payments.map(postedDate).sort().at(-1) as IsoDate
   const paid = -payments.reduce((sum, t) => sum + Number.parseFloat(t.amount), 0)
 
+  /*
+   * When the previous statement's payment ran. A credit up to then went to
+   * that debit. Where it is not in the data — the window starts after it, or
+   * the feed missed it — its due date stands in, which is where it lands
+   * almost every month.
+   */
+  const previousPaidOn =
+    onCard
+      .filter((t) => {
+        const posted = postedDate(t)
+        return posted > addDays(previousDue, -PAYMENT_SLACK_DAYS) && posted <= windowStart
+      })
+      .filter(isPayment)
+      .map(postedDate)
+      .sort()
+      .at(-1) ?? previousDue
+
   // Only credits that had actually landed by the time the debit ran: a refund
   // that posts the day after cannot have reduced it.
-  const creditsAfterClose = onCard.reduce((sum, t) => {
+  const creditsSincePayment = onCard.reduce((sum, t) => {
     const posted = postedDate(t)
-    if (posted <= cycle.end || posted > paidOn) return sum
+    if (posted <= previousPaidOn || posted > paidOn) return sum
     if (isCardPayment(t, categories) || transfers?.has(t.id)) return sum
     const amount = Number.parseFloat(t.amount)
     return amount < 0 ? sum + amount : sum
@@ -273,7 +304,7 @@ export function reconcile(
   // Rounded to the cent, and past negative zero: summing hundreds of decimals
   // leaves a residue that formats as "-$0", which reads as a discrepancy.
   const off = (expected: number) => (Math.round((expected - paid) * 100) || 0) / 100
-  const atDebit = billed + creditsAfterClose
+  const atDebit = billed + creditsSincePayment
   const atClose = total.net
   // Whichever the issuer's own figure is nearer to. A tie — no credits at all,
   // almost every month — reads as the first kind, which changes nothing.
@@ -283,7 +314,7 @@ export function reconcile(
   return {
     checkable: true,
     billed,
-    creditsAfterClose,
+    creditsSincePayment,
     basis,
     expected,
     paid,

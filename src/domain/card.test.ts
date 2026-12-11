@@ -4,6 +4,7 @@ import { CARD, CHECKING, TEST_CATEGORIES } from "../test/accounts"
 import {
   type AutopayOptions,
   aCharge,
+  aDeposit,
   anAutopayDebit,
   anAutopay as anAutopayRow,
   aRefund,
@@ -234,7 +235,7 @@ describe("reconciling against the autopay", () => {
       settled
     )
     expect(result.billed).toBe(1000)
-    expect(result.creditsAfterClose).toBe(-195)
+    expect(result.creditsSincePayment).toBe(-195)
     expect(result.expected).toBe(805)
     expect(result.agrees).toBe(true)
   })
@@ -251,7 +252,7 @@ describe("reconciling against the autopay", () => {
       ],
       settled
     )
-    expect(result.creditsAfterClose).toBe(-65)
+    expect(result.creditsSincePayment).toBe(-65)
     expect(result.basis).toBe("at-close")
     expect(result.expected).toBe(1000)
     expect(result.agrees).toBe(true)
@@ -288,9 +289,9 @@ describe("reconciling against the autopay", () => {
     expect(result.delta).toBe(30)
   })
 
-  test("a credit inside the cycle is already in the bill, and is not counted twice", () => {
-    // The issuer nets a credit posted before the close out of that statement's own
-    // balance, so it must not also be subtracted from the payment.
+  test("a credit before the previous autopay went to that one, and is not counted twice", () => {
+    // Inside the cycle, but posted before the previous statement's debit ran on
+    // the 9th — so it reduced that debit, and must not reduce this one too.
     const result = reconcile(
       [
         aCharge({ on: "2026-07-01", amount: 1000 }),
@@ -299,7 +300,66 @@ describe("reconciling against the autopay", () => {
       ],
       settled
     )
-    expect(result.creditsAfterClose).toBe(0)
+    expect(result.creditsSincePayment).toBe(0)
+    expect(result.agrees).toBe(true)
+  })
+
+  test("a credit inside the cycle but after the previous autopay comes off this one", () => {
+    // The real case: a refund posted two days after the previous debit and
+    // before the close. Bounding the credits at the close missed it, and the
+    // check reported its amount as a shortfall.
+    const result = reconcile(
+      [
+        anAutopay({ on: "2026-07-09", amount: 500 }),
+        aCharge({ on: "2026-07-01", amount: 1000 }),
+        aRefund({ on: "2026-07-11", amount: 150 }),
+        aRefund({ on: "2026-07-20", amount: 50 }),
+        anAutopay({ on: "2026-08-09", amount: 800 }),
+      ],
+      settled
+    )
+    expect(result.paid).toBe(800)
+    expect(result.creditsSincePayment).toBe(-200)
+    expect(result.basis).toBe("at-debit")
+    expect(result.agrees).toBe(true)
+  })
+
+  test("and a credit after the close is not taken again by the next autopay", () => {
+    // The same refund, one statement on: it posted inside this cycle, but the
+    // previous debit already took it.
+    const next = cycleView("2026-09-14", { closeDay: CLOSE, dueDay: DUE }).settled
+    const result = reconcile(
+      [
+        anAutopay({ on: "2026-08-09", amount: 800 }),
+        aRefund({ on: "2026-07-20", amount: 50 }),
+        aCharge({ on: "2026-07-25", amount: 600 }),
+        anAutopay({ on: "2026-09-09", amount: 600 }),
+      ],
+      next
+    )
+    expect(next.end).toBe("2026-08-12")
+    expect(result.creditsSincePayment).toBe(0)
+    expect(result.agrees).toBe(true)
+  })
+
+  test("a charge matched to a credit elsewhere is not a payment", () => {
+    // A charge in the payment window that findTransfers() pairs with a credit
+    // on another account must not shrink what the autopay is read as.
+    const result = reconcile(
+      [
+        aCharge({ on: "2026-07-01", amount: 1000 }),
+        aCharge({
+          on: "2026-08-01",
+          amount: 25,
+          payee: "A Newspaper",
+          category: "Payment, Transfer",
+        }),
+        aDeposit({ on: "2026-08-01", amount: 25, payee: "A Refund", into: CHECKING }),
+        anAutopay({ on: "2026-08-09", amount: 1000 }),
+      ],
+      settled
+    )
+    expect(result.paid).toBe(1000)
     expect(result.agrees).toBe(true)
   })
 
@@ -312,7 +372,7 @@ describe("reconciling against the autopay", () => {
       ],
       settled
     )
-    expect(result.creditsAfterClose).toBe(0)
+    expect(result.creditsSincePayment).toBe(0)
     expect(result.agrees).toBe(true)
   })
 

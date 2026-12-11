@@ -46,7 +46,7 @@ for (const card of cards) {
   )
   line("We reconstructed", money(rec.billed))
   if (rec.expected !== rec.billed) {
-    const label = rec.basis === "at-close" ? "Credits in the cycle" : "Credits since close"
+    const label = rec.basis === "at-close" ? "Credits in the cycle" : "Credits since last paid"
     line(label, money(rec.expected - rec.billed))
   }
   line("Autopay debited", rec.paid === null ? "not yet" : money(rec.paid))

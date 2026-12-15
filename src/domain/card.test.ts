@@ -9,7 +9,12 @@ import {
   anAutopay as anAutopayRow,
   aRefund,
 } from "../test/world"
-import { cycleTotal as cycleTotalOn, type ReconcileOptions, reconcile as reconcileOn } from "./card"
+import {
+  cycleTotal as cycleTotalOn,
+  type ReconcileOptions,
+  reconcile as reconcileOn,
+  settlement as settlementOn,
+} from "./card"
 import type { Cycle } from "./cycle"
 import { cycleView } from "./cycle"
 import type { IsoDate } from "./dates"
@@ -32,6 +37,13 @@ const reconcile = (
 ) =>
   reconcileOn(txns, cycle, {
     ...options,
+    account: CARD,
+    categories: TEST_CATEGORIES,
+    transfers: findTransfers(txns, TEST_CATEGORIES),
+  })
+
+const settlement = (txns: LmTransaction[], cycle: Cycle) =>
+  settlementOn(txns, cycle, {
     account: CARD,
     categories: TEST_CATEGORIES,
     transfers: findTransfers(txns, TEST_CATEGORIES),
@@ -502,5 +514,27 @@ describe("reconciling against the autopay", () => {
     )
     expect(result.paid).toBe(1000)
     expect(result.agrees).toBe(true)
+  })
+})
+
+describe("whether a statement has been paid", () => {
+  // On 8/11 the 6/13–7/12 statement has closed and was due 8/9.
+  const closed = cycleView("2026-08-11", { closeDay: 12, dueDay: 9 }).lastClosed
+
+  test("not until the autopay lands", () => {
+    expect(settlement([aCharge({ on: "2026-06-20", amount: 1000 })], closed)).toBeNull()
+  })
+
+  test("paid once it has, whether or not the charges it paid are in the data", () => {
+    // `reconcile()` refuses this window as unreachable history; "was it paid"
+    // must not, or a paid bill near the edge of the history reads as owed.
+    expect(settlement([anAutopay({ on: "2026-08-09", amount: 1000 })], closed)).toEqual({
+      paid: 1000,
+      paidOn: "2026-08-09",
+    })
+  })
+
+  test("the previous statement's payment does not count", () => {
+    expect(settlement([anAutopay({ on: "2026-07-09", amount: 900 })], closed)).toBeNull()
   })
 })

@@ -9,7 +9,13 @@ import {
   periodStartFor,
 } from "../domain/allowance"
 import { type BudgetView, budgetView, unplanned, unplannedWindow } from "../domain/budget"
-import { type CycleTotal, cycleTotal, type Reconciliation, reconcile } from "../domain/card"
+import {
+  type CycleTotal,
+  cycleTotal,
+  type Reconciliation,
+  reconcile,
+  settlement,
+} from "../domain/card"
 import { type Cycle, cycleView } from "../domain/cycle"
 import { addDays, endOfMonth, type IsoDate, startOfMonth } from "../domain/dates"
 import { type Freshness, freshness } from "../domain/freshness"
@@ -36,9 +42,17 @@ export interface CardView {
   closes: IsoDate
   /** What the bank says is owed right now. */
   reported: number | null
-  lastClosed: Cycle & { total: CycleTotal }
+  /**
+   * The statement that most recently closed. Closed is not owed: between its
+   * due date and the next close it has usually been paid, and `paidOn` says so.
+   * Null until the payment lands.
+   */
+  lastClosed: Cycle & { total: CycleTotal; paidOn: IsoDate | null }
   current: { start: IsoDate; end: IsoDate; closes: IsoDate; total: CycleTotal }
-  /** The statement before last, checked against the autopay that settled it. */
+  /**
+   * The most recent statement an autopay has settled, checked against it: the
+   * one that last closed once its payment lands, the one before until then.
+   */
   settled: Cycle & { total: CycleTotal; reconciliation: Reconciliation }
 }
 
@@ -232,23 +246,35 @@ export class DashboardService {
     // Soonest due first, so "the next one" is the head of the list wherever a
     // component wants a single figure rather than the sum.
     const cardViews: CardView[] = cycled
-      .map(({ name: on, cycles }) => ({
-        account: on,
-        closes: cycles.current.closes,
-        reported: balanceOf(balances, on),
-        lastClosed: { ...cycles.lastClosed, total: totalFor(on, cycles.lastClosed) },
-        current: { ...cycles.current, total: totalFor(on, cycles.current) },
-        settled: {
-          ...cycles.settled,
-          total: totalFor(on, cycles.settled),
-          reconciliation: reconcile(transactions, cycles.settled, {
-            account: on,
-            categories,
-            transfers,
-            windowStart: start,
-          }),
-        },
-      }))
+      .map(({ name: on, cycles }) => {
+        const paid = settlement(transactions, cycles.lastClosed, {
+          account: on,
+          categories,
+          transfers,
+        })
+        const settled = paid === null ? cycles.settled : cycles.lastClosed
+        return {
+          account: on,
+          closes: cycles.current.closes,
+          reported: balanceOf(balances, on),
+          lastClosed: {
+            ...cycles.lastClosed,
+            total: totalFor(on, cycles.lastClosed),
+            paidOn: paid?.paidOn ?? null,
+          },
+          current: { ...cycles.current, total: totalFor(on, cycles.current) },
+          settled: {
+            ...settled,
+            total: totalFor(on, settled),
+            reconciliation: reconcile(transactions, settled, {
+              account: on,
+              categories,
+              transfers,
+              windowStart: start,
+            }),
+          },
+        }
+      })
       .sort((a, b) => a.lastClosed.due.localeCompare(b.lastClosed.due))
 
     return {

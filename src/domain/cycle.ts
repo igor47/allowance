@@ -30,7 +30,9 @@ export interface Cycle {
 
 export interface CycleView {
   /**
-   * The statement before last: closed, due, and already paid.
+   * The statement before last: closed, due, and certainly paid. Once the
+   * autopay for `lastClosed` lands, that one is the more recent paid
+   * statement, and the dashboard checks it instead.
    *
    * The only cycle the app can check its own arithmetic against, because it is
    * the only one the issuer has stated a figure for — the autopay that settled
@@ -38,7 +40,14 @@ export interface CycleView {
    * See `reconcile()` in card.ts.
    */
   settled: Cycle
-  /** The statement that has closed but not yet been paid. */
+  /**
+   * The statement that most recently closed.
+   *
+   * This used to say "closed but not yet been paid", and the Due box believed
+   * it. Dates alone cannot say that: between the due date and the next close
+   * this statement has normally been paid already. Whether it has is a
+   * question for the feed — see `settlement()` in card.ts.
+   */
   lastClosed: Cycle
   /** Charges since that close — this becomes next month's bill. */
   current: { start: IsoDate; end: IsoDate; closes: IsoDate }

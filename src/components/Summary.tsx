@@ -7,7 +7,7 @@ import { MonthChart } from "./MonthChart"
  * it disagrees.
  *
  * Silence is the normal state and is itself the reassurance: the statement
- * before last was settled for exactly what we said it billed. When it was not,
+ * most recently paid was settled for exactly what we said it billed. When it was not,
  * that is worth a person's attention, because a Due figure quietly wrong by a
  * few hundred dollars is the sort of thing that otherwise goes unnoticed for
  * months. See `reconcile()` for why this is checkable at all.
@@ -147,8 +147,10 @@ const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
 export const Boxes = ({ dashboard }: { dashboard: Dashboard }) => {
   const { cash, cards } = dashboard
   // Closed and not yet debited: what is genuinely owed today, whatever month
-  // each card's due date happens to fall in.
-  const due = cards.filter((c) => c.lastClosed.total.charges !== 0)
+  // each card's due date happens to fall in. Closed alone used to be enough,
+  // which showed a statement as due for the days between its autopay and the
+  // next close — "$6,102 on 12/12", read on the 14th, already paid.
+  const due = cards.filter((c) => c.lastClosed.paidOn === null && c.lastClosed.total.charges !== 0)
   const nextClose = [...cards].sort((a, b) => a.closes.localeCompare(b.closes))[0]
   const balances = cards.filter((c) => c.reported !== null)
 

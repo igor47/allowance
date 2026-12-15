@@ -204,6 +204,74 @@ export interface ReconcileOptions {
   windowStart?: IsoDate
 }
 
+/** A payment is a credit to the card. A charge matched to a credit elsewhere
+ * is still a charge, and counting it here would shrink what was paid. */
+function isSettlingPayment(
+  t: LmTransaction,
+  categories: TransferCategories,
+  transfers?: TransferIndex
+): boolean {
+  return Number.parseFloat(t.amount) < 0 && (isCardPayment(t, categories) || !!transfers?.has(t.id))
+}
+
+/*
+ * The window this statement's payment must fall in.
+ *
+ * It runs a little past the due date, and opens at whichever is later of the
+ * close and a month before the due date. That second bound is the one that
+ * matters, and the comment here used to deny it was needed: it claimed a
+ * neighbouring cycle's payment could not be caught, "because those are a
+ * month apart and this window is under a week".
+ *
+ * The window is only under a week when the grace period is. `[accounts]`
+ * spells `due_day` as a day of the *following* month, so a card closing on
+ * the 5th and debiting on the 10th has a 36-day grace — and then the window
+ * opened on the 5th and swallowed the previous statement's payment on the
+ * 10th as well as its own. Two statements were summed and reported as one,
+ * which reads as a discrepancy the size of a whole month's bill. A demo card
+ * configured exactly that way is how this surfaced.
+ *
+ * Cycles are monthly, so a payment more than a month before this statement's
+ * due date settled the statement before it, whatever the grace period.
+ * Exclusive at the start, inclusive at the end.
+ */
+function paymentWindow(cycle: Cycle): { start: IsoDate; end: IsoDate } {
+  const previousDue = addMonths(cycle.due, -1)
+  return {
+    start: cycle.end > previousDue ? cycle.end : previousDue,
+    end: addDays(cycle.due, PAYMENT_SLACK_DAYS),
+  }
+}
+
+/**
+ * The payment that settled a statement, or null while none has landed.
+ *
+ * Separate from `reconcile()` because "has this been paid?" must not depend on
+ * whether the history reaches back far enough to rebuild the statement: the
+ * Due box asks it of the statement that has just closed, and a paid bill
+ * shown as owed is the bug this exists to fix. Statements are paid in full —
+ * see `reconcile()` — so any settling payment in the window settles it.
+ */
+export function settlement(
+  txns: LmTransaction[],
+  cycle: Cycle,
+  options: Pick<ReconcileOptions, "account" | "categories" | "transfers">
+): { paid: number; paidOn: IsoDate } | null {
+  const { account, categories, transfers } = options
+  const window = paymentWindow(cycle)
+  const payments = txns.filter((t) => {
+    if (accountNameOf(t) !== account) return false
+    const posted = postedDate(t)
+    if (posted <= window.start || posted > window.end) return false
+    return isSettlingPayment(t, categories, transfers)
+  })
+  if (payments.length === 0) return null
+  return {
+    paid: -payments.reduce((sum, t) => sum + Number.parseFloat(t.amount), 0),
+    paidOn: payments.map(postedDate).sort().at(-1) as IsoDate,
+  }
+}
+
 export function reconcile(
   txns: LmTransaction[],
   cycle: Cycle,
@@ -235,44 +303,13 @@ export function reconcile(
     if (earliest === null || earliest > cycle.start) return unchecked
   }
 
-  /*
-   * The window this statement's payment must fall in.
-   *
-   * It runs a little past the due date, and opens at whichever is later of the
-   * close and a month before the due date. That second bound is the one that
-   * matters, and the comment here used to deny it was needed: it claimed a
-   * neighbouring cycle's payment could not be caught, "because those are a
-   * month apart and this window is under a week".
-   *
-   * The window is only under a week when the grace period is. `[accounts]`
-   * spells `due_day` as a day of the *following* month, so a card closing on
-   * the 5th and debiting on the 10th has a 36-day grace — and then the window
-   * opened on the 5th and swallowed the previous statement's payment on the
-   * 10th as well as its own. Two statements were summed and reported as one,
-   * which reads as a discrepancy the size of a whole month's bill. A demo card
-   * configured exactly that way is how this surfaced.
-   *
-   * Cycles are monthly, so a payment more than a month before this statement's
-   * due date settled the statement before it, whatever the grace period.
-   */
-  // A payment is a credit to the card. A charge matched to a credit elsewhere
-  // is still a charge, and counting it here would shrink what was paid.
-  const isPayment = (t: LmTransaction) =>
-    Number.parseFloat(t.amount) < 0 && (isCardPayment(t, categories) || !!transfers?.has(t.id))
-  const windowEnd = addDays(cycle.due, PAYMENT_SLACK_DAYS)
-  const previousDue = addMonths(cycle.due, -1)
-  const windowStart = cycle.end > previousDue ? cycle.end : previousDue
-  const payments = onCard.filter((t) => {
-    const posted = postedDate(t)
-    if (posted <= windowStart || posted > windowEnd) return false
-    return isPayment(t)
-  })
-
+  const settled = settlement(txns, cycle, options)
   // Not yet due, or not yet imported. Either way there is nothing to compare.
-  if (payments.length === 0) return unchecked
-
-  const paidOn = payments.map(postedDate).sort().at(-1) as IsoDate
-  const paid = -payments.reduce((sum, t) => sum + Number.parseFloat(t.amount), 0)
+  if (settled === null) return unchecked
+  const { paid, paidOn } = settled
+  const isPayment = (t: LmTransaction) => isSettlingPayment(t, categories, transfers)
+  const previousDue = addMonths(cycle.due, -1)
+  const windowStart = paymentWindow(cycle).start
 
   /*
    * When the previous statement's payment ran. A credit up to then went to

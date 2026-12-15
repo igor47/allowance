@@ -107,6 +107,47 @@ describe("dashboard", () => {
     expect(page.stats[2]?.detail).toContain("Aug 20")
   })
 
+  describe("between the autopay and the next close", () => {
+    /*
+     * The Card's 6/13–7/12 statement is due 8/9 and the next one closes 8/12,
+     * so on 8/11 the statement that last closed has already been paid. Due
+     * used to keep showing it until the close — "$1,000 on 8/9", read two days
+     * after the $1,000 left.
+     */
+    const paidOff = (paid: number) =>
+      aWorld({ today: "2026-08-11" })
+        .account(CARD, { balance: "0.00" })
+        // Predates the cycle, so the history reaches back far enough to check.
+        .charge({ on: "2026-06-09", amount: 0.01, payee: "An Older Charge" })
+        .charge({ on: "2026-06-20", amount: 1_000, payee: "An Earlier Charge" })
+        .autopay({ on: "2026-08-09", amount: paid, from: CHECKING })
+
+    test("a paid statement is no longer due", async () => {
+      const page = await dashboard(paidOff(1_000))
+      expect(page.stats[1]?.value).toBe("$0")
+      expect(page.stats[1]?.detail).toBe("")
+    })
+
+    test("it is still due until the payment lands", async () => {
+      const page = await dashboard(
+        aWorld({ today: "2026-08-11" })
+          .account(CARD, { balance: "1000.00" })
+          .charge({ on: "2026-06-20", amount: 1_000, payee: "An Earlier Charge" })
+      )
+      expect(page.stats[1]?.value).toBe("$1,000")
+      expect(page.stats[1]?.detail).toBe("$1,000 on 8/9")
+    })
+
+    test("the statement check moves onto the statement just paid", async () => {
+      // Checked against the one before, a wrong reconstruction of this one
+      // would wait a month to be noticed.
+      const page = await dashboard(paidOff(1_300))
+      const banner = page.banners.join(" ")
+      expect(banner).toContain("settled for $1,300.00")
+      expect(banner).toContain("reconstructed $1,000.00")
+    })
+  })
+
   test("an overspent month reads as a negative balance", async () => {
     const page = await dashboard(august().charge({ on: "2026-08-06", amount: 3_000 }))
     expect(page.hero).toBe("-$600")

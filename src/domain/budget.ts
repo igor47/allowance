@@ -12,7 +12,8 @@
  */
 
 import type { LmRecurringItem } from "../lunchmoney/types"
-import { endOfMonth, type IsoDate, startOfMonth } from "./dates"
+import type { ClassifiedTransaction } from "./allowance"
+import { addMonths, endOfMonth, type IsoDate, startOfMonth } from "./dates"
 import type { Accounts } from "./policy"
 
 export type CommitmentState =
@@ -278,4 +279,48 @@ export function budgetView(
       dailyTarget: pool / days,
     },
   }
+}
+
+/** How many calendar months, counting the one on screen, `unplanned` looks back over. */
+export const UNPLANNED_MONTHS = 3
+
+/** The window `unplanned` reads: this month and the two before it. */
+export function unplannedWindow(today: IsoDate): { start: IsoDate; end: IsoDate } {
+  return { start: startOfMonth(addMonths(today, -(UNPLANNED_MONTHS - 1))), end: today }
+}
+
+/**
+ * Charges filed as recurring that the plan knows nothing about.
+ *
+ * The allowance leaves out anything in the `recurring` bucket, on the
+ * understanding that the plan has already paid for it. The plan is built from
+ * reviewed recurring items. A row that reached the bucket by its tag alone,
+ * with no link to a reviewed item, is therefore counted by neither: it is not
+ * spending, and it is not committed. Three of those turned up in one quarter —
+ * an annual membership, and a phone bill whose rule a duplicate suggestion had
+ * outbid — before anything said so.
+ *
+ * A link the client dropped, because it pointed at an item Lunch Money only
+ * suggested, looks exactly like no link here, and that is the right answer:
+ * the plan does not hold suggestions either.
+ *
+ * Outflows only, for the same reason the link rule is: an inflow in this
+ * bucket is a refund of something recurring, not a commitment.
+ */
+export function unplanned(
+  classified: ClassifiedTransaction[],
+  window: { start: IsoDate; end: IsoDate }
+): ClassifiedTransaction[] {
+  return classified
+    .filter(
+      ({ txn, classification }) =>
+        classification.bucket === "recurring" &&
+        txn.recurring_id === null &&
+        classification.amount > 0 &&
+        txn.date >= window.start &&
+        txn.date <= window.end
+    )
+    .sort((a, b) =>
+      a.txn.date === b.txn.date ? b.txn.id - a.txn.id : b.txn.date.localeCompare(a.txn.date)
+    )
 }

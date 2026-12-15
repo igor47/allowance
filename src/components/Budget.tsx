@@ -7,11 +7,15 @@
  * becomes a consequence of the commitments listed here.
  */
 
+import type { ClassifiedTransaction } from "../domain/allowance"
 import type { BudgetView, Commitment, CommitmentState } from "../domain/budget"
-import { money, perDay, shortDate } from "./format"
+import { accountNameOf } from "../lunchmoney/types"
+import { cents, money, perDay, shortDate } from "./format"
 
 export interface BudgetProps {
   budget: BudgetView
+  /** Recurring charges with no plan item behind them; see `unplanned()`. */
+  unplanned: ClassifiedTransaction[]
   /** What the app is actually using, for comparison with the derived figure. */
   configuredTarget: number
 }
@@ -124,7 +128,50 @@ const Table = ({ rows, caption, days }: { rows: Commitment[]; caption: string; d
     </div>
   )
 
-export const Budget = ({ budget, configuredTarget }: BudgetProps) => {
+/**
+ * Money that left as "recurring" and is in neither number: not in the
+ * allowance, because it is recurring, and not in the plan, because nothing in
+ * the plan is linked to it. Listed rather than added in, because the fix is to
+ * the plan — an item, or a rule that links the charge to one — and a figure
+ * quietly folded into the committed total would hide that there is one to make.
+ */
+const Unplanned = ({ rows }: { rows: ClassifiedTransaction[] }) => {
+  if (rows.length === 0) return null
+  const total = rows.reduce((sum, r) => sum + r.classification.amount, 0)
+  return (
+    <div class="card border-warning-subtle mb-3" id="unplanned">
+      <div class="card-body">
+        <h2 class="h6 stat-label text-secondary mb-1">
+          Recurring, not in the plan
+          <span class="ms-2 tabular text-warning">{money(total)}</span>
+        </h2>
+        <p class="small text-secondary mb-3">
+          Filed as recurring, so left out of the allowance, but linked to no item in the plan, so
+          missing from the committed figure too. Add an item for it in Lunch Money, or a rule so the
+          charge links to the one it belongs to.
+        </p>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <tbody>
+              {rows.map(({ txn, classification }) => (
+                <tr key={txn.id} data-id={txn.id}>
+                  <td class="text-secondary small tabular">{shortDate(txn.date)}</td>
+                  <td>
+                    <div>{txn.payee}</div>
+                    <div class="small text-secondary">{accountNameOf(txn)}</div>
+                  </td>
+                  <td class="text-end tabular">{cents(classification.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export const Budget = ({ budget, unplanned, configuredTarget }: BudgetProps) => {
   const { totals } = budget
   const drift = totals.dailyTarget - configuredTarget
   const monthName = new Date(`${budget.periodStart}T12:00:00Z`).toLocaleDateString("en-US", {
@@ -233,6 +280,7 @@ export const Budget = ({ budget, configuredTarget }: BudgetProps) => {
 
       <Table rows={budget.income} caption="Income" days={budget.days} />
       <Table rows={budget.commitments} caption="Committed" days={budget.days} />
+      <Unplanned rows={unplanned} />
     </div>
   )
 }

@@ -8,7 +8,7 @@ import {
   computeAllowance,
   periodStartFor,
 } from "../domain/allowance"
-import { type BudgetView, budgetView } from "../domain/budget"
+import { type BudgetView, budgetView, unplanned, unplannedWindow } from "../domain/budget"
 import { type CycleTotal, cycleTotal, type Reconciliation, reconcile } from "../domain/card"
 import { type Cycle, cycleView } from "../domain/cycle"
 import { addDays, endOfMonth, type IsoDate, startOfMonth } from "../domain/dates"
@@ -95,6 +95,23 @@ export class DashboardService {
       this.client.recurringItems(start, end)
     )
     return budgetView(items, today, this.config.accounts)
+  }
+
+  /**
+   * Recurring charges the plan does not hold, over the last few months.
+   *
+   * Its own fetch, because the window is wider than the dashboard's. Classified
+   * over the whole window, since a transfer is a property of the set.
+   */
+  async unplanned(today: IsoDate): Promise<ClassifiedTransaction[]> {
+    const window = unplannedWindow(today)
+    const { transactions } = await this.load(window.start, window.end)
+    const classified = classifyAll(
+      transactions,
+      this.config,
+      findTransfers(transactions, this.config.categories)
+    )
+    return unplanned(classified, window)
   }
 
   /** Force the next build to re-read from the API. */

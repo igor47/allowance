@@ -156,9 +156,10 @@ dashboardRoutes.get("/", async (c) => {
 dashboardRoutes.get("/budget", async (c) => {
   const today = c.var.today()
   const view = viewOf(c, today, c.var.config.historyStart)
-  const [budget, dashboard] = await Promise.all([
+  const [budget, dashboard, unplanned] = await Promise.all([
     c.var.service.budget(view.asOf),
     c.var.service.build(view.asOf),
+    c.var.service.unplanned(view.asOf),
   ])
 
   return c.html(
@@ -178,7 +179,11 @@ dashboardRoutes.get("/budget", async (c) => {
         </>
       }
     >
-      <Budget budget={budget} configuredTarget={dashboard.allowance.dailyTarget} />
+      <Budget
+        budget={budget}
+        unplanned={unplanned}
+        configuredTarget={dashboard.allowance.dailyTarget}
+      />
     </Layout>
   )
 })

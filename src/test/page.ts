@@ -297,8 +297,26 @@ export class BudgetPage extends Page {
     return text(this.doc.querySelector("#budget")).replace(/\s+/g, " ")
   }
 
+  /** "Recurring, not in the plan": each row as date, payee and amount. */
+  get unplanned(): { date: string; payee: string; amount: string }[] {
+    return all(this.doc, "#unplanned tbody tr").map((tr) => {
+      const cells = all(tr, "td")
+      return {
+        date: text(cells[0]),
+        payee: text(cells[1]?.querySelector("div") ?? null),
+        amount: text(cells[2]),
+      }
+    })
+  }
+
+  /** The total in that section's heading, or null when the section is absent. */
+  get unplannedTotal(): string | null {
+    const heading = this.doc.querySelector("#unplanned h2 .tabular")
+    return heading ? text(heading) : null
+  }
+
   get commitments(): { payee: string; state: string }[] {
-    return all(this.doc, "#budget tbody tr").map((tr) => ({
+    return all(this.doc, "#budget .budget-table tbody tr").map((tr) => ({
       payee: text(tr.querySelector("td")),
       state: text(tr.querySelector(".badge")),
     }))
@@ -316,7 +334,7 @@ export class BudgetPage extends Page {
     dueThisPeriod: string
     dates: string
   }[] {
-    return all(this.doc, "#budget tbody tr").map((tr) => {
+    return all(this.doc, "#budget .budget-table tbody tr").map((tr) => {
       const cells = all(tr, "td")
       const due = cells[5]
       // The cell holds the amount, then a small line naming the dates.

@@ -790,6 +790,45 @@ describe("budget page", () => {
     const page = await visit(withAPlan()).budget()
     expect(page.doc.querySelector("form.dropdown-menu")?.getAttribute("action")).toBe("/budget")
   })
+
+  describe("recurring, not in the plan", () => {
+    // `august()` already holds one: the $60 utility is tagged recurring and
+    // linked to nothing, so it is in neither the allowance nor the plan.
+    test("lists a charge tagged recurring that no plan item is linked to", async () => {
+      const page = await visit(withAPlan()).budget()
+      expect(page.unplanned).toEqual([{ date: "8/10", payee: "A Utility", amount: "$60.00" }])
+      expect(page.unplannedTotal).toBe("$60")
+    })
+
+    test("leaves out a charge Lunch Money linked to a plan item", async () => {
+      const world = withAPlan().charge({ on: "2026-08-05", amount: 20, recurring: true })
+      expect((await visit(world).budget()).unplanned.map((r) => r.payee)).toEqual(["A Utility"])
+    })
+
+    test("looks back over this month and the two before it, newest first", async () => {
+      const world = withAPlan()
+        .charge({ on: "2026-06-01", amount: 100, payee: "A Membership", tags: ["recurring"] })
+        .charge({ on: "2026-05-31", amount: 100, payee: "Too Old", tags: ["recurring"] })
+      const page = await visit(world).budget()
+      expect(page.unplanned.map((r) => r.payee)).toEqual(["A Utility", "A Membership"])
+      expect(page.unplannedTotal).toBe("$160")
+    })
+
+    test("is about money leaving: a refund of a recurring charge is not listed", async () => {
+      const world = withAPlan().refund({ on: "2026-08-11", amount: 60, tags: ["recurring"] })
+      expect((await visit(world).budget()).unplanned).toHaveLength(1)
+    })
+
+    test("is not there at all when every recurring charge is in the plan", async () => {
+      const world = aWorld({ today: "2026-08-14" })
+        .account(CARD, { balance: "0.00" })
+        .charge({ on: "2026-08-10", amount: 60, recurring: true, tags: ["recurring"] })
+        .subscription({ payee: "A Utility", amount: 60 })
+      const page = await visit(world).budget()
+      expect(page.unplannedTotal).toBeNull()
+      expect(page.payees).toEqual(["A Utility"])
+    })
+  })
 })
 
 describe("phone layout", () => {
@@ -865,12 +904,12 @@ describe("phone layout", () => {
     // draws its own `data-label` instead. They must keep saying what the
     // headers say, and there is nothing in the CSS to notice when they drift.
     const page = await visit(august().subscription({ payee: "A Gym", amount: 100 })).budget()
-    const headers = Array.from(page.doc.querySelectorAll("#budget thead th")).map((h) =>
-      h.textContent?.trim()
+    const headers = Array.from(page.doc.querySelectorAll("#budget .budget-table thead th")).map(
+      (h) => h.textContent?.trim()
     )
-    const labels = Array.from(page.doc.querySelectorAll("#budget tbody tr:first-child td")).map(
-      (td) => td.getAttribute("data-label")
-    )
+    const labels = Array.from(
+      page.doc.querySelectorAll("#budget .budget-table tbody tr:first-child td")
+    ).map((td) => td.getAttribute("data-label"))
     // Item and State say themselves; the five in between do not.
     expect(labels).toEqual([null, ...headers.slice(1, 6), null])
   })

@@ -17,6 +17,7 @@ import { findTransfers, statementAccounts, unknownAccounts } from "../domain/pol
 import type { Cache } from "../lunchmoney/cache"
 import type {
   LmAccount,
+  LmRecurringItem,
   LmTag,
   LmTransaction,
   LunchMoneyClient,
@@ -89,12 +90,28 @@ export class DashboardService {
    * configuration that changes a few times a year rather than hourly.
    */
   async budget(today: IsoDate): Promise<BudgetView> {
+    return budgetView(await this.planItems(today), today, this.config.accounts)
+  }
+
+  /** The recurring items behind `budget`, as Lunch Money reports them for the month. */
+  async planItems(today: IsoDate): Promise<LmRecurringItem[]> {
     const start = startOfMonth(today)
     const end = endOfMonth(today)
-    const items = await this.cache.fetch(`recurring:${start}:${end}`, () =>
+    return this.cache.fetch(`recurring:${start}:${end}`, () =>
       this.client.recurringItems(start, end)
     )
-    return budgetView(items, today, this.config.accounts)
+  }
+
+  /**
+   * Link a transaction to a plan item, then patch the cached copy and drop the
+   * cached plan, whose matched and missing dates the link has just changed.
+   */
+  async linkRecurring(transactionId: number, recurringId: number): Promise<void> {
+    await this.client.setRecurring(transactionId, recurringId)
+    this.cache.mutate<LmTransaction[]>("txns:", (txns) =>
+      txns.map((t) => (t.id === transactionId ? { ...t, recurring_id: recurringId } : t))
+    )
+    this.cache.invalidate("recurring:")
   }
 
   /**

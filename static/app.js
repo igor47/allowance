@@ -94,3 +94,25 @@ document.addEventListener("focusout", (event) => {
   if (input.value.trim() !== input.defaultValue.trim()) htmx.trigger(parts.form, "submit")
   else closeNote(parts)
 })
+
+/*
+ * The plan-item picker. `LinkButton` opens the modal through Bootstrap and
+ * fills it through htmx; these close it once a link is written, show a refused
+ * write inside it rather than nowhere, and open it on their own after a charge
+ * is tagged recurring with nothing in the plan behind it.
+ */
+document.body.addEventListener("linked", () => {
+  const modal = document.getElementById("link-modal")
+  if (modal) bootstrap.Modal.getInstance(modal)?.hide()
+})
+
+document.body.addEventListener("htmx:responseError", (event) => {
+  const error = event.detail.elt.closest?.("#link-modal")?.querySelector(".link-error")
+  if (!error) return
+  error.textContent = event.detail.xhr.responseText || "The link could not be written."
+  error.classList.remove("d-none")
+})
+
+document.body.addEventListener("openLink", (event) => {
+  document.querySelector(`#txn-${event.detail.value} .link-open`)?.click()
+})

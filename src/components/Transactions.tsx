@@ -1,10 +1,12 @@
 import type { Person } from "../config"
 import type { ClassifiedTransaction } from "../domain/allowance"
+import { isUnplanned } from "../domain/budget"
 import type { Bucket, TAG } from "../domain/policy"
 import { detailsOf } from "../lunchmoney/details"
 import { accountNameOf } from "../lunchmoney/types"
 import { type FilterSummary, needsReview as isReviewItem, type View } from "../services/dashboard"
 import { cents, money, shortDate } from "./format"
+import { LinkButton } from "./LinkPicker"
 
 /*
  * Each bucket twice: filled when a person said so, outlined when the app
@@ -273,6 +275,7 @@ export const TransactionRow = ({
           {classification.restated ? null : (
             <span class="fst-italic txn-reason">{classification.reason}</span>
           )}
+          {isUnplanned(entry) ? <LinkButton id={txn.id} month={month} from="dashboard" /> : null}
         </div>
         {txn.notes ? (
           <div class="txn-note small" title={txn.notes}>

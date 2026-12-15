@@ -72,6 +72,16 @@ export class FakeLunchMoneyClient implements LunchMoneyClient {
     }
   }
 
+  /** Every link written, in order: what a test asserts was sent. */
+  readonly links: { transactionId: number; recurringId: number }[] = []
+
+  async setRecurring(transactionId: number, recurringId: number): Promise<void> {
+    const target = this.store.find((t) => t.id === transactionId)
+    if (!target) throw new Error(`no such transaction: ${transactionId}`)
+    target.recurring_id = recurringId
+    this.links.push({ transactionId, recurringId })
+  }
+
   async setNotes(transactionId: number, notes: string): Promise<void> {
     const target = this.store.find((t) => t.id === transactionId)
     if (!target) throw new Error(`no such transaction: ${transactionId}`)

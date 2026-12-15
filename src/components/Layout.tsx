@@ -1,4 +1,5 @@
 import type { PropsWithChildren } from "hono/jsx"
+import { LinkModal } from "./LinkPicker"
 
 export interface LayoutProps {
   title: string
@@ -112,6 +113,7 @@ export const Layout = ({ title, user, nav, page, children }: PropsWithChildren<L
         </div>
       </nav>
       <main class="container-xl">{children}</main>
+      <LinkModal />
       {/*
         Quiet on purpose. The page is a number you glance at, and a footer that
         competed with it would be worse than none — so this is small, muted,

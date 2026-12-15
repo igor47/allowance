@@ -56,7 +56,15 @@ const world = aWorld({
     category: "Groceries",
     posted: "2026-08-12",
   })
-  .charge({ on: "2026-08-10", amount: 14.99, payee: "Spotify USA", category: "Music" })
+  // Filed as recurring by hand, with no link: the budget page lists it as not
+  // in the plan, and offers the picker.
+  .charge({
+    on: "2026-08-10",
+    amount: 14.99,
+    payee: "Spotify USA",
+    category: "Music",
+    tags: ["recurring"],
+  })
   .charge({ on: "2026-08-09", amount: 1240.0, payee: "Alaska Airlines", category: "Travel" })
   .charge({ on: "2026-08-08", amount: 63.2, payee: "Zuni Cafe", category: "Restaurants" })
   .charge({

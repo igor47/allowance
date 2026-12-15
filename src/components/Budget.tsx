@@ -11,11 +11,14 @@ import type { ClassifiedTransaction } from "../domain/allowance"
 import type { BudgetView, Commitment, CommitmentState } from "../domain/budget"
 import { accountNameOf } from "../lunchmoney/types"
 import { cents, money, perDay, shortDate } from "./format"
+import { LinkButton } from "./LinkPicker"
 
 export interface BudgetProps {
   budget: BudgetView
   /** Recurring charges with no plan item behind them; see `unplanned()`. */
   unplanned: ClassifiedTransaction[]
+  /** Set only when a past month is on screen, so a link stays in it. */
+  month?: string
   /** What the app is actually using, for comparison with the derived figure. */
   configuredTarget: number
 }
@@ -135,7 +138,7 @@ const Table = ({ rows, caption, days }: { rows: Commitment[]; caption: string; d
  * the plan — an item, or a rule that links the charge to one — and a figure
  * quietly folded into the committed total would hide that there is one to make.
  */
-const Unplanned = ({ rows }: { rows: ClassifiedTransaction[] }) => {
+const Unplanned = ({ rows, month }: { rows: ClassifiedTransaction[]; month?: string }) => {
   if (rows.length === 0) return null
   const total = rows.reduce((sum, r) => sum + r.classification.amount, 0)
   return (
@@ -161,6 +164,9 @@ const Unplanned = ({ rows }: { rows: ClassifiedTransaction[] }) => {
                     <div class="small text-secondary">{accountNameOf(txn)}</div>
                   </td>
                   <td class="text-end tabular">{cents(classification.amount)}</td>
+                  <td class="text-end">
+                    <LinkButton id={txn.id} month={month} from="budget" />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -171,7 +177,7 @@ const Unplanned = ({ rows }: { rows: ClassifiedTransaction[] }) => {
   )
 }
 
-export const Budget = ({ budget, unplanned, configuredTarget }: BudgetProps) => {
+export const Budget = ({ budget, unplanned, configuredTarget, month }: BudgetProps) => {
   const { totals } = budget
   const drift = totals.dailyTarget - configuredTarget
   const monthName = new Date(`${budget.periodStart}T12:00:00Z`).toLocaleDateString("en-US", {
@@ -280,7 +286,7 @@ export const Budget = ({ budget, unplanned, configuredTarget }: BudgetProps) => 
 
       <Table rows={budget.income} caption="Income" days={budget.days} />
       <Table rows={budget.commitments} caption="Committed" days={budget.days} />
-      <Unplanned rows={unplanned} />
+      <Unplanned rows={unplanned} month={month} />
     </div>
   )
 }

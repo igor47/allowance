@@ -262,6 +262,13 @@ export class HttpLunchMoneyClient implements LunchMoneyClient {
     })
   }
 
+  async setRecurring(transactionId: number, recurringId: number): Promise<void> {
+    await this.request(`transactions/${transactionId}`, {
+      method: "PUT",
+      body: JSON.stringify({ recurring_id: recurringId }),
+    })
+  }
+
   private async tagIdsFor(names: string[]): Promise<{ ids: number[]; created: boolean }> {
     if (names.length === 0) return { ids: [], created: false }
     const existing = new Map(

@@ -831,6 +831,111 @@ describe("budget page", () => {
   })
 })
 
+describe("linking a charge to the plan", () => {
+  /** August, with a plan that has a home for the $60 utility and one that does not. */
+  const withHomes = () =>
+    august()
+      .subscription({ payee: "Utility", amount: 60 })
+      .subscription({ payee: "A Gym", amount: 100 })
+  const idOf = (world: ReturnType<typeof august>, payee: string) =>
+    world.transactions.find((t) => t.payee === payee)?.id ?? 0
+  const itemOf = (world: ReturnType<typeof august>, payee: string) =>
+    world.recurring.find((r) => r.payee === payee)?.id ?? 0
+
+  test("a recurring charge linked to nothing offers the picker, on both pages", async () => {
+    const world = withHomes()
+    const session = visit(world)
+    const utility = idOf(world, "A Utility")
+    expect((await session.dashboard("?filter=all")).row(utility)?.linkable).toBe(true)
+    expect((await session.dashboard("?filter=all")).row(idOf(world, "A Grocer"))?.linkable).toBe(
+      false
+    )
+    const budget = await session.budget()
+    expect(budget.doc.querySelector("#unplanned .link-open")).not.toBeNull()
+  })
+
+  test("the picker puts the item with the same name and amount first", async () => {
+    const world = withHomes()
+    const picker = await visit(world).picker(idOf(world, "A Utility"))
+    expect(picker.status).toBe(200)
+    expect(picker.about).toContain("A Utility")
+    expect(picker.suggestions[0]).toEqual({
+      name: "Utility",
+      id: itemOf(world, "Utility"),
+      reasons: `name matches · same amount · on ${CARD}`,
+    })
+    // Everything in the plan is still reachable, apart from income.
+    expect(picker.everything.sort()).toEqual(["A Gym", "Utility"])
+    // And a way out when the plan has no home for it at all.
+    expect(picker.newItemHref).toBe("https://my.lunchmoney.app/recurring")
+  })
+
+  test("is only for a charge that needs it", async () => {
+    const world = withHomes()
+    expect((await visit(world).picker(idOf(world, "A Grocer"))).status).toBe(404)
+  })
+
+  test("picking an item writes the link and the row stops asking", async () => {
+    const world = withHomes()
+    const session = visit(world)
+    const utility = idOf(world, "A Utility")
+    const { status, headers, result } = await session.link(utility, itemOf(world, "Utility"))
+    expect(status).toBe(200)
+    expect(session.client.links).toEqual([
+      { transactionId: utility, recurringId: itemOf(world, "Utility") },
+    ])
+    expect(headers.get("HX-Trigger")).toBe("linked")
+    expect(result.row?.linkable).toBe(false)
+    // The charge was out of the allowance already; it is now in the plan too.
+    expect((await session.budget()).unplannedTotal).toBeNull()
+  })
+
+  test("from the budget page, the reply reloads it", async () => {
+    const world = withHomes()
+    const { headers } = await visit(world).link(
+      idOf(world, "A Utility"),
+      itemOf(world, "Utility"),
+      "?from=budget"
+    )
+    expect(headers.get("HX-Refresh")).toBe("true")
+  })
+
+  test("refuses an item that is not in the plan", async () => {
+    const world = withHomes().income({ payee: "Payroll", amount: 4_000 })
+    const session = visit(world)
+    const utility = idOf(world, "A Utility")
+    expect((await session.link(utility, 999_999)).status).toBe(400)
+    expect((await session.link(utility, itemOf(world, "Payroll"))).status).toBe(400)
+    expect(session.client.links).toEqual([])
+  })
+
+  test("tagging a charge recurring opens the picker when the plan has no link", async () => {
+    const world = withHomes()
+    const session = visit(world)
+    const grocer = idOf(world, "A Grocer")
+    const response = await session.post(`/transactions/${grocer}/tag?tag=recurring&set=on`)
+    expect(JSON.parse(response.headers.get("HX-Trigger-After-Settle") ?? "{}")).toEqual({
+      openLink: String(grocer),
+    })
+  })
+
+  test("but not when Lunch Money already links it, or the tag came off", async () => {
+    const world = withHomes().charge({
+      on: "2026-08-11",
+      amount: 20,
+      payee: "Linked",
+      recurring: true,
+    })
+    const session = visit(world)
+    const linked = idOf(world, "Linked")
+    const on = await session.post(`/transactions/${linked}/tag?tag=recurring&set=on`)
+    expect(on.headers.get("HX-Trigger-After-Settle")).toBeNull()
+    const utility = idOf(world, "A Utility")
+    const off = await session.post(`/transactions/${utility}/tag?tag=recurring&set=off`)
+    expect(off.headers.get("HX-Trigger-After-Settle")).toBeNull()
+  })
+})
+
 describe("phone layout", () => {
   // The page must never scroll sideways. See the strategy comment at the top
   // of the responsive section in `static/app.css`: three components switch at

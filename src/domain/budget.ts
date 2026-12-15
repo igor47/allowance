@@ -281,6 +281,13 @@ export function budgetView(
   }
 }
 
+/** Filed as recurring, money leaving, and linked to nothing in the plan. */
+export function isUnplanned({ txn, classification }: ClassifiedTransaction): boolean {
+  return (
+    classification.bucket === "recurring" && txn.recurring_id === null && classification.amount > 0
+  )
+}
+
 /** How many calendar months, counting the one on screen, `unplanned` looks back over. */
 export const UNPLANNED_MONTHS = 3
 
@@ -313,12 +320,8 @@ export function unplanned(
 ): ClassifiedTransaction[] {
   return classified
     .filter(
-      ({ txn, classification }) =>
-        classification.bucket === "recurring" &&
-        txn.recurring_id === null &&
-        classification.amount > 0 &&
-        txn.date >= window.start &&
-        txn.date <= window.end
+      (entry) =>
+        isUnplanned(entry) && entry.txn.date >= window.start && entry.txn.date <= window.end
     )
     .sort((a, b) =>
       a.txn.date === b.txn.date ? b.txn.id - a.txn.id : b.txn.date.localeCompare(a.txn.date)

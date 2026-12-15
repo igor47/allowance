@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import type { AppEnv } from "../app"
 import { Budget } from "../components/Budget"
 import { Layout } from "../components/Layout"
+import { type LinkFrom, LinkPicker } from "../components/LinkPicker"
 import { MonthPicker, monthLabel } from "../components/MonthPicker"
 import { Allowance, Boxes, StatementCheck } from "../components/Summary"
 import { Sync } from "../components/Sync"
@@ -13,7 +14,9 @@ import {
   TransactionRow,
 } from "../components/Transactions"
 import type { Person } from "../config"
+import { isUnplanned } from "../domain/budget"
 import { endOfMonth, type IsoDate } from "../domain/dates"
+import { rankLinks } from "../domain/linking"
 import { tagNames } from "../domain/policy"
 import { nextTags, parseTagAction, type TagAction } from "../domain/tagging"
 import type { LmTransaction, ReviewStatus } from "../lunchmoney/types"
@@ -182,6 +185,7 @@ dashboardRoutes.get("/budget", async (c) => {
       <Budget
         budget={budget}
         unplanned={unplanned}
+        month={view.isCurrent ? undefined : view.month}
         configuredTarget={dashboard.allowance.dailyTarget}
       />
     </Layout>
@@ -342,6 +346,19 @@ dashboardRoutes.post("/transactions/:id/tag", async (c) => {
   const updated = after.transactions.find((entry) => entry.txn.id === id)
   if (!updated) return c.text("transaction disappeared", 500)
 
+  /*
+   * Tagging a charge recurring when no plan item is linked to it takes it out
+   * of the allowance without putting it in the plan, so the picker opens
+   * straight away rather than waiting to be found on the budget page.
+   */
+  if (
+    action.kind === "classify" &&
+    action.tag === "recurring" &&
+    tags.includes("recurring") &&
+    isUnplanned(updated)
+  )
+    c.header("HX-Trigger-After-Settle", JSON.stringify({ openLink: String(id) }))
+
   return c.html(
     <>
       <TransactionRow
@@ -371,5 +388,83 @@ dashboardRoutes.post("/transactions/:id/tag", async (c) => {
       <Allowance dashboard={after} />
       <Boxes dashboard={after} />
     </>
+  )
+})
+
+const linkFromOf = (c: Query): LinkFrom =>
+  c.req.query("from") === "budget" ? "budget" : "dashboard"
+
+/**
+ * A transaction the picker may be about: one filed as recurring and linked to
+ * nothing, inside the window the budget page lists. The dashboard's own rows
+ * are inside that window too, since it ends on the day being viewed.
+ */
+async function unplannedTxn(c: { var: AppEnv["Variables"] }, asOf: IsoDate, id: number) {
+  const rows = await c.var.service.unplanned(asOf)
+  return rows.find((entry) => entry.txn.id === id)
+}
+
+/** HTMX partial: the picker, ranked, for the modal `LinkButton` opens. */
+dashboardRoutes.get("/transactions/:id/link", async (c) => {
+  const id = Number.parseInt(c.req.param("id"), 10)
+  if (Number.isNaN(id)) return c.text("bad transaction id", 400)
+  const view = viewOf(c, c.var.today(), c.var.config.historyStart)
+  const [entry, items] = await Promise.all([
+    unplannedTxn(c, view.asOf, id),
+    c.var.service.planItems(view.asOf),
+  ])
+  if (!entry) return c.text("not a recurring charge missing from the plan", 404)
+  return c.html(
+    <LinkPicker
+      txn={entry.txn}
+      candidates={rankLinks(entry.txn, items)}
+      month={view.isCurrent ? undefined : view.month}
+      from={linkFromOf(c)}
+    />
+  )
+})
+
+/**
+ * Write the link. From the dashboard, the reply is the row; from the budget
+ * page, a reload, since the charge leaves one table and changes another.
+ * Either way `linked` closes the modal.
+ */
+dashboardRoutes.post("/transactions/:id/recurring", async (c) => {
+  const id = Number.parseInt(c.req.param("id"), 10)
+  if (Number.isNaN(id)) return c.text("bad transaction id", 400)
+  const body = await c.req.parseBody()
+  const itemId = typeof body.item === "string" ? Number.parseInt(body.item, 10) : Number.NaN
+  if (Number.isNaN(itemId)) return c.text("no plan item in the form", 400)
+
+  const view = viewOf(c, c.var.today(), c.var.config.historyStart)
+  const [entry, items] = await Promise.all([
+    unplannedTxn(c, view.asOf, id),
+    c.var.service.planItems(view.asOf),
+  ])
+  if (!entry) return c.text("not a recurring charge missing from the plan", 404)
+  // Only an item the picker could have offered: one in the plan, not income.
+  if (!items.some((item) => item.id === itemId && !item.is_income))
+    return c.text("no such item in the plan", 400)
+
+  try {
+    await c.var.service.linkRecurring(id, itemId)
+  } catch (e) {
+    return c.text(`Lunch Money refused the link: ${(e as Error).message}`, 502)
+  }
+
+  c.header("HX-Trigger", "linked")
+  if (linkFromOf(c) === "budget") {
+    c.header("HX-Refresh", "true")
+    return c.body(null)
+  }
+  const after = await c.var.service.build(view.asOf)
+  const updated = after.transactions.find((e) => e.txn.id === id)
+  if (!updated) return c.text("transaction disappeared", 500)
+  return c.html(
+    <TransactionRow
+      entry={updated}
+      month={view.isCurrent ? undefined : view.month}
+      people={c.var.config.people}
+    />
   )
 })

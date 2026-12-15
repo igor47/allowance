@@ -49,6 +49,8 @@ export interface Row {
   /** Every button the row ends in, in order: the four tags, then the people. */
   tagButtons: string[]
   taggable: boolean
+  /** Offers the plan-item picker: recurring, and linked to nothing in the plan. */
+  linkable: boolean
 }
 
 function rowOf(tr: Element): Row {
@@ -79,6 +81,7 @@ function rowOf(tr: Element): Row {
       .map((b) => text(b)),
     tagButtons: all(tr, "button.tag-btn").map((b) => text(b)),
     taggable: all(tr, "button.tag-btn").length > 0,
+    linkable: tr.querySelector(".link-open") !== null,
   }
 }
 
@@ -350,6 +353,37 @@ export class BudgetPage extends Page {
   }
 }
 
+/** The plan-item picker, as the modal is filled with it. */
+export class LinkPickerPage {
+  constructor(
+    readonly status: number,
+    private readonly doc: Document
+  ) {}
+
+  /** The charge the picker is about, as its header describes it. */
+  get about(): string {
+    return text(this.doc.querySelector("#link-txn")).replace(/\s+/g, " ")
+  }
+
+  /** The items offered up front: name, the plan item's id, and why. */
+  get suggestions(): { name: string; id: number; reasons: string }[] {
+    return all(this.doc, "#link-suggestions button[name='item']").map((b) => ({
+      name: text(b.querySelector(".fw-medium")),
+      id: Number.parseInt(b.getAttribute("value") ?? "0", 10),
+      reasons: text(b.querySelector("div.small")),
+    }))
+  }
+
+  /** Every item in the full list, by name. */
+  get everything(): string[] {
+    return all(this.doc, "#link-other option").map((o) => text(o).split(" — ")[0] ?? "")
+  }
+
+  get newItemHref(): string | null {
+    return this.doc.querySelector("#link-new")?.getAttribute("href") ?? null
+  }
+}
+
 /** What comes back from a tag click: the row, plus the summary swapped out of band. */
 export class TagResult {
   constructor(
@@ -440,6 +474,29 @@ export class Session {
       body: new URLSearchParams({ notes }).toString(),
     })
     return new TagResult(response.status, await this.doc(response))
+  }
+
+  async picker(id: number, query = ""): Promise<LinkPickerPage> {
+    const response = await this.app.get(`/transactions/${id}/link${query}`)
+    return new LinkPickerPage(response.status, await this.doc(response))
+  }
+
+  /** Pick a plan item, as the picker's form posts it. */
+  async link(
+    id: number,
+    item: number,
+    query = ""
+  ): Promise<{ status: number; headers: Headers; result: TagResult }> {
+    const response = await this.app.post(`/transactions/${id}/recurring${query}`, {
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ item: String(item) }).toString(),
+    })
+    const headers = response.headers
+    return {
+      status: response.status,
+      headers,
+      result: new TagResult(response.status, await this.doc(response)),
+    }
   }
 
   async refresh(): Promise<Page> {

@@ -156,6 +156,11 @@ export interface LunchMoneyClient {
   setTags(transactionId: number, tags: string[], status?: ReviewStatus): Promise<void>
   /** Replaces the note. An empty string clears it, which is how the API says so. */
   setNotes(transactionId: number, notes: string): Promise<void>
+  /**
+   * Links the transaction to a recurring item. The one piece of the plan the
+   * API can write: it cannot create an item, or a rule.
+   */
+  setRecurring(transactionId: number, recurringId: number): Promise<void>
   /** Queue a background pull from Plaid. Asynchronous; results arrive later. */
   triggerFetch(): Promise<void>
 }

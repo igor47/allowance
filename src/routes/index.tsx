@@ -139,7 +139,7 @@ dashboardRoutes.get("/", async (c) => {
       ) : null}
       <StatementCheck dashboard={dashboard} />
       <Allowance dashboard={dashboard} />
-      <Boxes dashboard={dashboard} />
+      <Boxes dashboard={dashboard} projected={view.isCurrent} />
       <TransactionList
         entries={entries}
         sel={sel}
@@ -386,7 +386,7 @@ dashboardRoutes.post("/transactions/:id/tag", async (c) => {
         />
       ) : null}
       <Allowance dashboard={after} />
-      <Boxes dashboard={after} />
+      <Boxes dashboard={after} projected={view.isCurrent} />
     </>
   )
 })

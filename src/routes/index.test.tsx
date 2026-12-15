@@ -537,6 +537,60 @@ describe("deposits", () => {
   })
 })
 
+describe("cashflow", () => {
+  /*
+   * $7,000 in the bank. Rent and salary both land on 9/1 and the card's
+   * $460 statement on 9/9 — the sum otherwise done in your head.
+   */
+  const withAPlan = () =>
+    august()
+      .subscription({ payee: "A Landlord", amount: 5_000, on: CHECKING, missing: ["2026-09-01"] })
+      .income({ payee: "PAYROLL", amount: 4_000, on: CHECKING, missing: ["2026-09-01"] })
+
+  test("the low point is the day the rent clears, before the salary does", async () => {
+    const { cashflow } = await dashboard(withAPlan())
+    expect(cashflow.low).toBe("low $2,000 on 9/1")
+    expect(cashflow.rows).toEqual([
+      { on: "9/1", label: "A Landlord", amount: "-$5,000", balance: "$2,000" },
+      { on: "9/1", label: "PAYROLL", amount: "+$4,000", balance: "$6,000" },
+      { on: "9/9", label: "Card statement", amount: "-$460", balance: "$5,540" },
+    ])
+  })
+
+  test("recurring charges on the card are left to its statement", async () => {
+    const { cashflow } = await dashboard(
+      withAPlan().subscription({ payee: "A Streamer", amount: 15, missing: ["2026-08-20"] })
+    )
+    expect(cashflow.rows.map((r) => r.label)).not.toContain("A Streamer")
+  })
+
+  test("an item with no account is shown, and not counted", async () => {
+    const { cashflow } = await dashboard(
+      withAPlan().income({
+        payee: "Somebody",
+        amount: 500,
+        tracked: false,
+        missing: ["2026-08-20"],
+      })
+    )
+    expect(cashflow.rows.map((r) => r.label)).not.toContain("Somebody")
+    expect(cashflow.unplaced).toContain("Somebody +$500 on 8/20")
+  })
+
+  test("is not shown for a past month", async () => {
+    const page = await dashboard(withAPlan(), "?month=2026-07")
+    expect(page.cashflow.low).toBe("")
+  })
+
+  test("says so when nothing takes the balance lower", async () => {
+    const { cashflow } = await dashboard(
+      aWorld({ today: "2026-08-14" }).account(CHECKING, { balance: "1000.00" })
+    )
+    expect(cashflow.low).toBe("no dip through 9/30")
+    expect(cashflow.rows).toEqual([])
+  })
+})
+
 describe("the statement check", () => {
   /**
    * A world with the statement before last in it, and the autopay that settled

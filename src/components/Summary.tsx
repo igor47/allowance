@@ -1,5 +1,6 @@
+import type { Projection } from "../domain/cashflow"
 import type { Dashboard } from "../services/dashboard"
-import { cents, longDate, money, shortDate } from "./format"
+import { cents, longDate, money, shortDate, signed } from "./format"
 import { MonthChart } from "./MonthChart"
 
 /**
@@ -60,6 +61,7 @@ const Stat = ({
   detail,
   title,
   tone,
+  children,
 }: {
   label: string
   value: string
@@ -73,6 +75,7 @@ const Stat = ({
    */
   title?: string
   tone?: string
+  children?: unknown
 }) => (
   <div class="col">
     <div class="card h-100 border-secondary-subtle" title={title || undefined}>
@@ -80,6 +83,7 @@ const Stat = ({
         <div class="stat-label text-secondary mb-1">{label}</div>
         <div class={`stat-number ${tone ?? ""}`}>{value}</div>
         {detail ? <div class="small text-secondary mt-1">{detail}</div> : null}
+        {children}
       </div>
     </div>
   </div>
@@ -144,7 +148,18 @@ const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
  *
  * The reconciliation is deliberately not summed anywhere. See `StatementCheck`.
  */
-export const Boxes = ({ dashboard }: { dashboard: Dashboard }) => {
+export const Boxes = ({
+  dashboard,
+  projected,
+}: {
+  dashboard: Dashboard
+  /**
+   * Whether to show the cashflow projection. Only for the current month: a
+   * past month is built as of its last day, and running today's balances
+   * forward from a date already gone says nothing.
+   */
+  projected: boolean
+}) => {
   const { cash, cards } = dashboard
   // Closed and not yet debited: what is genuinely owed today, whatever month
   // each card's due date happens to fall in. Closed alone used to be enough,
@@ -160,7 +175,9 @@ export const Boxes = ({ dashboard }: { dashboard: Dashboard }) => {
         label="Cash on hand"
         value={money(cash.total)}
         detail={cash.accounts.map((a) => `${a.name} ${money(a.balance)}`).join(" · ")}
-      />
+      >
+        {projected ? <Cashflow projection={dashboard.cashflow} /> : null}
+      </Stat>
       <Stat
         label="Due"
         value={money(sum(due.map((c) => c.lastClosed.total.charges)))}
@@ -200,5 +217,52 @@ export const Boxes = ({ dashboard }: { dashboard: Dashboard }) => {
           .join("\n")}
       />
     </div>
+  )
+}
+
+/**
+ * The low point, and the dated list behind it, a click away.
+ *
+ * A `<details>` rather than a collapse: it needs no script, and these boxes
+ * are swapped out of band on every tag click, which would orphan a Bootstrap
+ * instance. The price is that a tag click closes it again.
+ *
+ * Signed the way a bank statement is, not the way the rest of the app is:
+ * money in reads "+", money out "-", because this list is about the bank.
+ */
+export const Cashflow = ({ projection }: { projection: Projection }) => {
+  const { low, start, through, flows, unplaced } = projection
+  const dips = low.balance < start
+  const headline = dips
+    ? `low ${money(low.balance)} on ${shortDate(low.on)}`
+    : `no dip through ${shortDate(through)}`
+  const tone = low.balance < 0 ? "text-danger" : dips ? "text-warning" : "text-secondary"
+  return (
+    <details id="cashflow" class="small mt-1">
+      <summary class={tone}>{headline}</summary>
+      <table class="table table-sm table-borderless small mb-0 mt-1 tabular">
+        <tbody>
+          {flows.map((f) => (
+            <tr class={f.on === low.on && f.balance === low.balance ? "fw-semibold" : ""}>
+              <td class="text-secondary text-nowrap">{shortDate(f.on)}</td>
+              <td>
+                {f.label}
+                {f.kind === "accruing" ? <span class="text-secondary"> (so far)</span> : null}
+              </td>
+              <td class={`text-end ${f.amount < 0 ? "text-success" : ""}`}>{signed(-f.amount)}</td>
+              <td class={`text-end ${f.balance < 0 ? "text-danger" : "text-secondary"}`}>
+                {money(f.balance)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {unplaced.length > 0 ? (
+        <div class="text-secondary mt-1" data-unplaced>
+          Not counted, no account in Lunch Money:{" "}
+          {unplaced.map((f) => `${f.label} ${signed(-f.amount)} on ${shortDate(f.on)}`).join(" · ")}
+        </div>
+      ) : null}
+    </details>
   )
 }

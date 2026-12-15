@@ -36,7 +36,10 @@ line("Total", money(cash.total))
 // be added across cards. See `StatementCheck`.
 for (const card of cards) {
   console.log(`\n${card.account}\n`)
-  line(`Due ${card.lastClosed.due}`, money(card.lastClosed.total.net))
+  line(
+    `Due ${card.lastClosed.due}`,
+    `${money(card.lastClosed.total.net)}${card.lastClosed.paidOn ? ` paid ${card.lastClosed.paidOn}` : ""}`
+  )
   line(`Accruing since ${card.current.start}`, money(card.current.total.net))
   if (card.reported !== null) line("Bank reports owed", money(card.reported))
 
@@ -52,6 +55,14 @@ for (const card of cards) {
   line("Autopay debited", rec.paid === null ? "not yet" : money(rec.paid))
   if (rec.delta !== null) line("Difference", `${rec.agrees ? "" : "! "}${money(rec.delta)}`)
 }
+
+const { cashflow } = dashboard
+console.log(`\ncashflow through ${cashflow.through}\n`)
+line(dashboard.today, money(cashflow.start))
+for (const f of cashflow.flows)
+  console.log(`  ${f.on}  ${f.label.slice(0, 30).padEnd(30)}${money(-f.amount).padStart(10)}${money(f.balance).padStart(10)}`)
+line(`Low ${cashflow.low.on}`, money(cashflow.low.balance))
+for (const f of cashflow.unplaced) line(`Unplaced ${f.on}`, `${f.label} ${money(-f.amount)}`)
 
 console.log(`\nreview\n`)
 line("Needs review", `${dashboard.needsReview}`)

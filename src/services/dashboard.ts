@@ -16,6 +16,7 @@ import {
   reconcile,
   settlement,
 } from "../domain/card"
+import { cardFlows, horizon, type Projection, project, recurringFlows } from "../domain/cashflow"
 import { type Cycle, cycleView } from "../domain/cycle"
 import { addDays, endOfMonth, type IsoDate, startOfMonth } from "../domain/dates"
 import { type Freshness, freshness } from "../domain/freshness"
@@ -60,6 +61,8 @@ export interface Dashboard {
   today: IsoDate
   allowance: AllowanceResult
   cash: { total: number; accounts: CashAccount[] }
+  /** Cash on hand run forward to the end of next month. See `cashflow.ts`. */
+  cashflow: Projection
   /**
    * Every card with a statement, soonest due first.
    *
@@ -113,6 +116,22 @@ export class DashboardService {
     const end = endOfMonth(today)
     return this.cache.fetch(`recurring:${start}:${end}`, () =>
       this.client.recurringItems(start, end)
+    )
+  }
+
+  /**
+   * The recurring items still to come, for the cashflow projection.
+   *
+   * Asked from a week back rather than from today: Lunch Money matches a
+   * transaction to an expected date only inside the range, so a salary that
+   * landed two days early would otherwise read as still to come and be
+   * counted twice. Cached under the same prefix as the plan, so linking a
+   * transaction drops both.
+   */
+  private upcoming(today: IsoDate, through: IsoDate): Promise<LmRecurringItem[]> {
+    const start = addDays(today, -7)
+    return this.cache.fetch(`recurring:${start}:${through}`, () =>
+      this.client.recurringItems(start, through)
     )
   }
 
@@ -227,7 +246,11 @@ export class DashboardService {
     const start = addDays(earliest, -POSTING_SLACK_DAYS)
     // `accounts` here is the config's policy; the API's, with balances, are
     // `balances`.
-    const { transactions, balances } = await this.load(start, today)
+    const through = horizon(today)
+    const [{ transactions, balances }, upcoming] = await Promise.all([
+      this.load(start, today),
+      this.upcoming(today, through),
+    ])
 
     // One index, shared: the classifier needs it to bucket both legs of a
     // movement, and the statement needs it to know which row on the card was
@@ -277,10 +300,34 @@ export class DashboardService {
       })
       .sort((a, b) => a.lastClosed.due.localeCompare(b.lastClosed.due))
 
+    const cash = cashAccounts(balances)
+    const recurring = recurringFlows(
+      upcoming,
+      new Set(cash.accounts.map((a) => a.name)),
+      today,
+      through
+    )
+    const bills = cardFlows(
+      cardViews.map((c) => ({
+        account: c.account,
+        lastClosed: { ...c.lastClosed, charges: c.lastClosed.total.charges },
+        current: { due: c.current.due, charges: c.current.total.charges },
+      })),
+      today,
+      through
+    )
+
     return {
       today,
       allowance: computeAllowance(classified, allowance, today),
-      cash: cashAccounts(balances),
+      cash,
+      cashflow: project(
+        cash.total,
+        [...bills, ...recurring.flows],
+        recurring.unplaced,
+        today,
+        through
+      ),
       cards: cardViews,
       transactions: inPeriod,
       // Deposits are taggable but not review items — payroll arriving twice a

@@ -91,6 +91,16 @@ export interface Stat {
   detail: string
 }
 
+/** The cashflow projection under Cash on hand. */
+export interface Cashflow {
+  /** The line you click: the low point, or that there is none. */
+  low: string
+  /** One per flow, as rendered: date, what, signed amount, balance after. */
+  rows: { on: string; label: string; amount: string; balance: string }[]
+  /** The items with no account, as one sentence; empty when there are none. */
+  unplaced: string
+}
+
 /** The bits of a page that both the dashboard and the budget page have. */
 class Page {
   constructor(readonly doc: Document) {}
@@ -152,12 +162,27 @@ export class DashboardPage extends Page {
     }))
   }
 
+  get cashflow(): Cashflow {
+    const root = this.doc.querySelector("#cashflow")
+    return {
+      low: text(root?.querySelector("summary")),
+      rows: all(root ?? this.doc, "#cashflow tbody tr").map((tr) => {
+        const [on, label, amount, balance] = all(tr, "td").map((td) => text(td))
+        return { on: on ?? "", label: label ?? "", amount: amount ?? "", balance: balance ?? "" }
+      }),
+      unplaced: text(root?.querySelector("[data-unplaced]")),
+    }
+  }
+
   get statLabels(): string[] {
     return this.stats.map((s) => s.label)
   }
 
   get rows(): Row[] {
-    return all(this.doc, "tbody tr").map(rowOf)
+    // Not the cashflow table under Cash on hand, which is also a tbody.
+    return all(this.doc, "tbody tr")
+      .filter((tr) => !tr.closest("#cashflow"))
+      .map(rowOf)
   }
 
   row(id: number): Row | undefined {

@@ -48,7 +48,7 @@ export interface CardView {
    * Null until the payment lands.
    */
   lastClosed: Cycle & { total: CycleTotal; paidOn: IsoDate | null }
-  current: { start: IsoDate; end: IsoDate; closes: IsoDate; total: CycleTotal }
+  current: { start: IsoDate; end: IsoDate; closes: IsoDate; due: IsoDate; total: CycleTotal }
   /**
    * The most recent statement an autopay has settled, checked against it: the
    * one that last closed once its payment lands, the one before until then.

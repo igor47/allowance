@@ -8,7 +8,12 @@ describe("statement cycles", () => {
   test("mid-cycle: last statement closed this month, next bill accruing", () => {
     const view = cycleView("2026-08-14", { closeDay: CLOSE, dueDay: DUE })
     expect(view.lastClosed).toEqual({ start: "2026-07-13", end: "2026-08-12", due: "2026-09-09" })
-    expect(view.current).toEqual({ start: "2026-08-13", end: "2026-08-14", closes: "2026-09-12" })
+    expect(view.current).toEqual({
+      start: "2026-08-13",
+      end: "2026-08-14",
+      closes: "2026-09-12",
+      due: "2026-10-09",
+    })
   })
 
   test("before the close, the last statement is from the previous month", () => {
@@ -48,7 +53,12 @@ describe("a statement that closes a fixed number of days before it is due", () =
     // and the 17th. A fixed close day gets one of them wrong.
     expect(view.settled).toEqual({ start: "2026-07-19", end: "2026-08-18", due: "2026-09-12" })
     expect(view.lastClosed).toEqual({ start: "2026-08-19", end: "2026-09-17", due: "2026-10-12" })
-    expect(view.current).toEqual({ start: "2026-09-18", end: "2026-09-20", closes: "2026-10-18" })
+    expect(view.current).toEqual({
+      start: "2026-09-18",
+      end: "2026-09-20",
+      closes: "2026-10-18",
+      due: "2026-11-12",
+    })
   })
 
   test("the day before the close still belongs to the statement before", () => {

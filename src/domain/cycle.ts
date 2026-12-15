@@ -49,8 +49,11 @@ export interface CycleView {
    * question for the feed — see `settlement()` in card.ts.
    */
   lastClosed: Cycle
-  /** Charges since that close — this becomes next month's bill. */
-  current: { start: IsoDate; end: IsoDate; closes: IsoDate }
+  /**
+   * Charges since that close — this becomes next month's bill, due on `due`.
+   * `end` is today; the cycle itself runs to `closes`.
+   */
+  current: { start: IsoDate; end: IsoDate; closes: IsoDate; due: IsoDate }
 }
 
 function onDay(year: number, month: number, day: number): IsoDate {
@@ -91,13 +94,15 @@ export function cycleView(today: IsoDate, statement: StatementConfig): CycleView
   while (closeFor(dueMonth, statement) > today) dueMonth = dueMonth.minus({ months: 1 })
 
   const lastClosed = cycleDueIn(dueMonth, statement)
+  const next = cycleDueIn(dueMonth.plus({ months: 1 }), statement)
   return {
     settled: cycleDueIn(dueMonth.minus({ months: 1 }), statement),
     lastClosed,
     current: {
       start: addDays(lastClosed.end, 1),
       end: today,
-      closes: closeFor(dueMonth.plus({ months: 1 }), statement),
+      closes: next.end,
+      due: next.due,
     },
   }
 }

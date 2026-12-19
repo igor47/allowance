@@ -13,6 +13,7 @@
  */
 
 import { parseHTML } from "linkedom"
+import { parse } from "parse5"
 import { useTestApp } from "./app"
 import type { World } from "./world"
 
@@ -409,6 +410,24 @@ export class LinkPickerPage {
   }
 }
 
+/** A parse5 node, as much of one as `TagResult.inTheBrowser` reads. */
+interface Parsed {
+  nodeName: string
+  attrs?: { name: string; value: string }[]
+  childNodes?: Parsed[]
+  content?: Parsed
+}
+
+const attr = (node: Parsed, name: string): string | null =>
+  node.attrs?.find((a) => a.name === name)?.value ?? null
+
+/** Every node under this one, template contents included. */
+const descendants = (node: Parsed): Parsed[] =>
+  [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])].flatMap((child) => [
+    child,
+    ...descendants(child),
+  ])
+
 /**
  * What comes back from a tag click: the row, plus the summary swapped out of
  * band — inside a `<template>`, which HTMX unwraps before swapping it. Reads
@@ -417,8 +436,62 @@ export class LinkPickerPage {
 export class TagResult {
   constructor(
     readonly status: number,
-    private readonly doc: Document
+    private readonly doc: Document,
+    private readonly html: string
   ) {}
+
+  static async of(response: Response): Promise<TagResult> {
+    const html = await response.text()
+    return new TagResult(response.status, parseHTML(html).document as unknown as Document, html)
+  }
+
+  /**
+   * The response as the browser actually builds it, which linkedom does not.
+   *
+   * HTMX 2 parses a response as `<body><template>…</template></body>`, so the
+   * HTML5 tree builder applies its table rules once the first tag is a `<tr>`:
+   * a `<div>` after it is foster-parented, and a `<table>` inside that div
+   * closes the context and leaves its rows behind as siblings of the first.
+   * linkedom builds the tree the markup describes and never shows any of
+   * that, so this reads the same text through parse5, which follows the spec.
+   *
+   * `rows` counts the rows HTMX would swap in place of the clicked one: those
+   * outside a template and outside an out-of-band element.
+   */
+  get inTheBrowser(): { rows: number; swapsOutOfBand: string[]; cashflowRows: number } {
+    const tree = parse(
+      `<body><template class="internal-htmx-wrapper">${this.html}</template></body>`
+    ) as unknown as Parsed
+    const wrapper = descendants(tree).find((n) => n.nodeName === "template")
+    const fragment = wrapper?.content
+    if (!fragment) throw new Error("parse5 built no template")
+
+    let rows = 0
+    const main = (node: Parsed) => {
+      for (const child of node.childNodes ?? []) {
+        if (child.nodeName === "template" || attr(child, "hx-swap-oob") !== null) continue
+        if (child.nodeName === "tr") rows++
+        main(child)
+      }
+    }
+    main(fragment)
+
+    const oob: Parsed[] = []
+    const out = (node: Parsed) => {
+      for (const child of node.childNodes ?? []) {
+        if (attr(child, "hx-swap-oob") !== null) oob.push(child)
+        else if (child.nodeName === "template" && child.content) out(child.content)
+      }
+    }
+    out(fragment)
+
+    const cashflow = oob.flatMap(descendants).find((n) => attr(n, "id") === "cashflow")
+    return {
+      rows,
+      swapsOutOfBand: oob.map((n) => attr(n, "id") ?? ""),
+      cashflowRows: cashflow ? descendants(cashflow).filter((n) => n.nodeName === "tr").length : 0,
+    }
+  }
 
   /** The out-of-band half, as HTMX sees it: the contents of the templates. */
   private get oob(): ParentNode[] {
@@ -433,15 +506,9 @@ export class TagResult {
     return null
   }
 
-  /** The rows HTMX would swap in place of the clicked one: those outside any template. */
-  get rows(): Row[] {
-    return all(this.doc, "tr")
-      .filter((tr) => !tr.closest("template"))
-      .map(rowOf)
-  }
-
   get row(): Row | undefined {
-    return this.rows[0]
+    const tr = all(this.doc, "tr").find((n) => !n.closest("template"))
+    return tr ? rowOf(tr) : undefined
   }
 
   get hero(): string {
@@ -463,17 +530,6 @@ export class TagResult {
     return this.oob.flatMap((root) =>
       all(root, "[hx-swap-oob]").map((n) => n.getAttribute("id") ?? "")
     )
-  }
-
-  /**
-   * Out-of-band elements sitting beside the row rather than in a template.
-   * The browser parses those in the row's table context, where a table inside
-   * one spills its rows into the transaction list.
-   */
-  get unwrapped(): string[] {
-    return all(this.doc, "[hx-swap-oob]")
-      .filter((n) => !n.closest("template"))
-      .map((n) => n.getAttribute("id") ?? "")
   }
 }
 
@@ -525,7 +581,7 @@ export class Session {
             body: new URLSearchParams({ shown }).toString(),
           }
     const response = await this.app.post(`/transactions/${id}/tag?tag=${tag}${query}`, form)
-    return new TagResult(response.status, await this.doc(response))
+    return await TagResult.of(response)
   }
 
   /** Save a note, as the row's form does on Enter. Returns the row that comes back. */
@@ -534,7 +590,7 @@ export class Session {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ notes }).toString(),
     })
-    return new TagResult(response.status, await this.doc(response))
+    return await TagResult.of(response)
   }
 
   async picker(id: number, query = ""): Promise<LinkPickerPage> {
@@ -556,7 +612,7 @@ export class Session {
     return {
       status: response.status,
       headers,
-      result: new TagResult(response.status, await this.doc(response)),
+      result: await TagResult.of(response),
     }
   }
 

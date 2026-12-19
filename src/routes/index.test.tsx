@@ -323,15 +323,23 @@ describe("tagging", () => {
     expect(result.row?.inferred).toBe(false)
     // The row comes back, and the summary is swapped out of band alongside it.
     expect(result.swapsOutOfBand).toEqual(["review-count", "allowance", "boxes"])
-    // All of it in a template, and the row alone outside one. Left beside a
-    // <tr>, the browser parses it as table content, and the cashflow table in
-    // Cash on hand broke out and landed its rows in the transaction list.
-    expect(result.unwrapped).toEqual([])
-    expect(result.rows).toHaveLength(1)
     // Including the review badge: the queue is one shorter than it was, and
     // saying so is the whole point of putting a number on that chip.
     expect(result.reviewCount).toBe(2)
     expect(result.hero).toBe("$2,700")
+  })
+
+  test("the response survives the browser's table parsing", async () => {
+    // A tag response opens with a <tr>, so the browser parses all of it as
+    // table content. When the boxes sat beside the row rather than in a
+    // <template>, the cashflow table in Cash on hand broke out of them and
+    // swapped its rows into the transaction list under the clicked one.
+    const world = august()
+    const session = visit(world)
+    const parsed = (await session.tag(anUntaggedCharge(world), "recurring")).inTheBrowser
+    expect(parsed.rows).toBe(1)
+    expect(parsed.swapsOutOfBand).toEqual(["review-count", "allowance", "boxes"])
+    expect(parsed.cashflowRows).toBeGreaterThan(0)
   })
 
   test("clicking the same tag again un-tags it", async () => {

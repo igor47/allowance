@@ -19,7 +19,8 @@
     "@biomejs/biome": "latest",
     "@types/bun": "latest",
     "@types/luxon": "^3.7.5",
-    "linkedom": "^0.18.13"
+    "linkedom": "^0.18.13",
+    "parse5": "^8.1.1"
   },
   "peerDependencies": {
     "typescript": "^5.9.3"

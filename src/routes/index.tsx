@@ -367,26 +367,37 @@ dashboardRoutes.post("/transactions/:id/tag", async (c) => {
         people={c.var.config.people}
       />
       {/*
+        Everything after the row is out of band, and all of it is wrapped in a
+        <template>. HTMX 2 parses the whole response in the context its first
+        tag implies, which for a <tr> is the inside of a table: a <div> there
+        is foster-parented, and a <table> inside that div — the cashflow list
+        in Cash on hand — closes the context and spills its own rows out as
+        siblings of this one, into the transaction list. A <template> parses
+        its contents afresh, and HTMX unwraps it before the out-of-band swap.
+      */}
+      <template>
+        {/*
         The count comes back out of band with the row, so the badge falls as
         the queue does. That is the whole point of the number: a triage
         session is a sequence of these, and a badge that only settled on a
         full page load spent the entire session showing a figure from before
         it started.
       */}
-      <ReviewCount count={after.needsReview} oob />
-      {/*
+        <ReviewCount count={after.needsReview} oob />
+        {/*
         The caption over the list moves with them. It counts the rows on
         screen rather than re-running the filter, because a row that stops
         matching stays where it is — see `hx-include` on the tag button.
       */}
-      {shown ? (
-        <SummaryLine
-          summary={summarise(after.transactions.filter((entry) => shown.has(entry.txn.id)))}
-          oob
-        />
-      ) : null}
-      <Allowance dashboard={after} />
-      <Boxes dashboard={after} projected={view.isCurrent} />
+        {shown ? (
+          <SummaryLine
+            summary={summarise(after.transactions.filter((entry) => shown.has(entry.txn.id)))}
+            oob
+          />
+        ) : null}
+        <Allowance dashboard={after} />
+        <Boxes dashboard={after} projected={view.isCurrent} />
+      </template>
     </>
   )
 })

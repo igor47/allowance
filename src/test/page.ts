@@ -409,35 +409,71 @@ export class LinkPickerPage {
   }
 }
 
-/** What comes back from a tag click: the row, plus the summary swapped out of band. */
+/**
+ * What comes back from a tag click: the row, plus the summary swapped out of
+ * band — inside a `<template>`, which HTMX unwraps before swapping it. Reads
+ * look there the way HTMX does, so content left outside one is not found.
+ */
 export class TagResult {
   constructor(
     readonly status: number,
     private readonly doc: Document
   ) {}
 
+  /** The out-of-band half, as HTMX sees it: the contents of the templates. */
+  private get oob(): ParentNode[] {
+    return all(this.doc, "template").map((t) => (t as HTMLTemplateElement).content)
+  }
+
+  private find(selector: string): Element | null {
+    for (const root of this.oob) {
+      const hit = root.querySelector(selector)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  /** The rows HTMX would swap in place of the clicked one: those outside any template. */
+  get rows(): Row[] {
+    return all(this.doc, "tr")
+      .filter((tr) => !tr.closest("template"))
+      .map(rowOf)
+  }
+
   get row(): Row | undefined {
-    const tr = this.doc.querySelector("tr")
-    return tr ? rowOf(tr as Element) : undefined
+    return this.rows[0]
   }
 
   get hero(): string {
-    return text(this.doc.querySelector("#allowance .hero-number"))
+    return text(this.find("#allowance .hero-number"))
   }
 
   /** The caption over the list, recounted over the rows that are still on it. */
   get summary(): string {
-    return text(this.doc.querySelector("#txn-summary")).replace(/\s+/g, " ")
+    return text(this.find("#txn-summary")).replace(/\s+/g, " ")
   }
 
   /** The review badge that came back with the row, so the queue can shrink. */
   get reviewCount(): number {
-    return Number.parseInt(text(this.doc.querySelector("#review-count")) || "0", 10)
+    return Number.parseInt(text(this.find("#review-count")) || "0", 10)
   }
 
   /** Out-of-band swaps only work if HTMX is told to make them. */
   get swapsOutOfBand(): string[] {
-    return all(this.doc, "[hx-swap-oob]").map((n) => n.getAttribute("id") ?? "")
+    return this.oob.flatMap((root) =>
+      all(root, "[hx-swap-oob]").map((n) => n.getAttribute("id") ?? "")
+    )
+  }
+
+  /**
+   * Out-of-band elements sitting beside the row rather than in a template.
+   * The browser parses those in the row's table context, where a table inside
+   * one spills its rows into the transaction list.
+   */
+  get unwrapped(): string[] {
+    return all(this.doc, "[hx-swap-oob]")
+      .filter((n) => !n.closest("template"))
+      .map((n) => n.getAttribute("id") ?? "")
   }
 }
 
